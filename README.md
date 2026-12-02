@@ -7,7 +7,7 @@ AWS Lambda functions that feed Loopper-AI: Freshdesk webhooks into the app serve
 | Folder | Function (`<env>` = `dev` / `staging`) | Trigger | What it does |
 |--------|------------------------------------------|---------|--------------|
 | [`Lambda-Webhook/`](Lambda-Webhook/README.md) | `loopper-ai-<env>-api-to-sqs` | API Gateway (Freshdesk webhook) | Queues the webhook as-is to SQS FIFO |
-| [`Lambda-SQS/`](Lambda-SQS/README.md) | `loopper-ai-<env>-pipe-to-app-server` | SQS event source mapping | POSTs the SQS batch to the app server's `/queue/webhook` |
+| [`Lambda-SQS/`](Lambda-SQS/README.md) | `loopper-ai-<env>-pipe-to-app-server` | SQS event source mapping (batch size must stay 1) | POSTs the SQS batch to the app server's `/queue/webhook` |
 | [`Lambda-S3-RAG/`](Lambda-S3-RAG/README.md) | `loopper-ai-<env>-s3-to-rag` | S3 `ObjectCreated` / `ObjectRemoved` | Ingests uploaded KB documents into the RAG service, or deletes their chunks |
 
 ## How They Connect
@@ -52,7 +52,7 @@ Each Lambda's deployed code is the single `handler.py` at the root of its folder
 - **Triggers**: a push to the branch that changes any of `Lambda-Webhook/handler.py`, `Lambda-SQS/handler.py` or `Lambda-S3-RAG/handler.py`, or a manual `workflow_dispatch`.
 - **What a run does**: zips each `handler.py`, then for each of the three functions runs `aws lambda update-function-code` and waits for `function-updated`. All three functions are updated on every run, whichever handler changed.
 - **Region**: `eu-central-1`.
-- **Credentials**: GitHub secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+- **Credentials**: GitHub secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, the access key of the IAM user `loopper-lambda-ci`. Its policy allows `lambda:UpdateFunctionCode`, `lambda:GetFunction` and `lambda:GetFunctionConfiguration` on the six Loopper Lambdas above (dev and staging), and nothing else.
 - **Scope**: CI only updates function code. Environment variables, triggers, IAM roles and other function configuration are managed outside this repo.
 - **IAM**: `pipe-to-app-server`'s execution role needs `sqs:ChangeMessageVisibility` on its source queue for the retry back-off. Without it, retries fall back to the queue's fixed visibility timeout. See [Lambda-SQS](Lambda-SQS/README.md#required-iam-permission).
 

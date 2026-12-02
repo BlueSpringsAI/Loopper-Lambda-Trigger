@@ -12,18 +12,19 @@ SQS FIFO Queue
      │  POST {"Records": [...]}
      ▼
   App Server (/queue/webhook)
-     │
-     └─→ 202 Accepted (background processing)
+     │  fetches the ticket from Freshdesk (12 s budget), starts the workflow
+     └─→ 200 {"status": "accepted"}, or 5xx if it failed (e.g. the rate gate refused the read)
 ```
 
 ## How It Works
 
 1. **SQS event source mapping** invokes this Lambda with `{"Records": [...]}`.
 2. Lambda POSTs the full event as JSON to the app server.
-3. App returns **202 Accepted** and processes in the background.
+3. The app fetches the ticket from Freshdesk **synchronously**, within a 12 s budget (under this Lambda's 15 s `REQUEST_TIMEOUT`), then starts the ticket's Temporal workflow and returns **HTTP 200** with `{"status": "accepted"}` (or `"skipped"`, for example for a closed ticket). The rest of the processing runs in Temporal.
 4. Lambda uses **ReportBatchItemFailures**:
    - On **2xx**: all messages are deleted from the queue.
-   - On **failure**: all messages are reported as failed, and each one is hidden for an increasing delay (90 s, 120 s, 150 s …) before SQS redelivers it, until the queue moves it to the DLQ. See [Retries and Back-off](#retries-and-back-off).
+   - On **failure** (non-2xx, timeout or network error): all messages are reported as failed, and each one is hidden for an increasing delay (90 s, 120 s, 150 s …) before SQS redelivers it, until the queue moves it to the DLQ. See [Retries and Back-off](#retries-and-back-off). When the app's Freshdesk rate gate refuses the ticket read, the app answers with a **5xx**, so this is the path that triggers the retry delay.
+5. **Keep the event source mapping's batch size at 1.** The app processes only `Records[0]` of each POST ([`app/utils/sqs_payload.py`](https://github.com/BlueSpringsAI/Loopper-App-Server/blob/dev/app/utils/sqs_payload.py) in Loopper-App-Server). With a larger batch, the extra records would be acknowledged without being processed.
 
 ## Project Structure
 
@@ -90,7 +91,7 @@ The app server extracts the Freshdesk payload from the first record's `body` fie
 
 ## Response Contract
 
-### App returns 2xx (e.g. 202 Accepted)
+### App returns 2xx (`/queue/webhook` returns 200)
 ```json
 // Lambda returns parsed app response — no batch failures
 {"status": "accepted"}
